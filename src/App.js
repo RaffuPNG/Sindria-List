@@ -831,7 +831,7 @@ const EXPENSE_CATEGORIES = [
 function getCategoryDef(id) { return EXPENSE_CATEGORIES.find(c=>c.id===id)||EXPENSE_CATEGORIES[EXPENSE_CATEGORIES.length-1]; }
 
 function ExpensesTracker({ profileSlug, profileName, onSwitchProfile }) {
-  const [data,     setData]     = useState({});   // { "2025-01": { income:[], expenses:[] } }
+  const [data,      setData]      = useState({});   // { "2025-01": { income:[], expenses:[] } }
   const [monthKey, setMonthKey] = useState(currentMonthKey());
   const [ready,    setReady]    = useState(false);
   const [modal,    setModal]    = useState(null);  // null | "addExpense" | "addIncome"
@@ -1143,7 +1143,7 @@ function FinanceRow({ item, type, onDelete, onEdit, animDelay }) {
       <p style={{ fontWeight:700,fontSize:15,flexShrink:0,color:type==="income"?"#10b981":"#f4f4f5",fontVariantNumeric:"tabular-nums" }}>
         {type==="income"?"+":"-"}{fmtCurrency(item.amount)}
       </p>
-      <div style={{ display:"flex",gap:4",flexShrink:0 }}>
+      <div style={{ display:"flex",gap:4,flexShrink:0 }}>
         <button onClick={onEdit} style={{ width:30,height:30,background:"transparent",border:"none",borderRadius:8,cursor:"pointer",color:"#52525b",display:"flex",alignItems:"center",justifyContent:"center",transition:"color 0.15s" }}
           onMouseEnter={e=>e.currentTarget.style.color="#a1a1aa"} onMouseLeave={e=>e.currentTarget.style.color="#52525b"}>
           <Edit2 size={12}/>
