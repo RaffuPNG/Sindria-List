@@ -418,6 +418,65 @@ function EmptyState({ tab, searching }) {
 }
 
 /* ─────────────────────────── Manga card ─────────────────────────────────── */
+/* ─────────────────────────── Cover lookup (AniList, free, no key) ───────── */
+async function searchManga(title) {
+  const query = `query ($s: String) { Page(perPage: 6) { media(search: $s, type: MANGA) {
+    id title { english romaji } chapters coverImage { large } } } }`;
+  const res = await fetch("https://graphql.anilist.co", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
+    body: JSON.stringify({ query, variables: { s: title } }),
+  });
+  if (!res.ok) throw new Error("Lookup failed");
+  const json = await res.json();
+  return (json?.data?.Page?.media || []).map(m => ({
+    id: m.id,
+    name: m.title.english || m.title.romaji,
+    coverUrl: m.coverImage?.large || "",
+    chapters: m.chapters || null,
+  }));
+}
+
+function CoverPicker({ title, onPick }) {
+  const [results, setResults] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState("");
+  const lastTitle = useRef("");
+  useEffect(() => { if (title.trim() !== lastTitle.current) setResults(null); }, [title]);
+  const run = async () => {
+    if (!title.trim()) return;
+    setLoading(true); setErr(""); lastTitle.current = title.trim();
+    try {
+      const r = await searchManga(title.trim());
+      setResults(r);
+      if (r.length === 0) setErr("No matches — try another spelling or paste a URL.");
+    } catch { setErr("Couldn't reach the cover search. Paste a URL instead."); }
+    setLoading(false);
+  };
+  return (
+    <div style={{ marginTop: 6 }}>
+      <button type="button" className="btn" disabled={!title.trim() || loading} onClick={run}>
+        <Search size={12} /> {loading ? "Searching…" : "Find cover automatically"}
+      </button>
+      {err && <p className="form-err">{err}</p>}
+      {results && results.length > 0 && (
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, marginTop: 8 }}>
+          {results.map(r => (
+            <button key={r.id} type="button" title={r.name}
+              onClick={() => { onPick(r); setResults(null); }}
+              style={{ padding: 0, border: "1px solid var(--line, currentColor)", background: "none", cursor: "pointer", textAlign: "left", borderRadius: 4, overflow: "hidden" }}>
+              <img src={r.coverUrl} alt={r.name} style={{ width: "100%", aspectRatio: "2/3", objectFit: "cover", display: "block" }} />
+              <span style={{ display: "block", fontSize: 10, padding: "3px 4px", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+                {r.name}{r.chapters ? ` · ${r.chapters} ch` : ""}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function MangaCard({ item, idx, onUpdate, onDelete, onEdit, onMoveRead }) {
   const [flash,   setFlash]   = useState(null);
   const [chEdit,  setChEdit]  = useState(false);
@@ -517,7 +576,7 @@ function MangaCard({ item, idx, onUpdate, onDelete, onEdit, onMoveRead }) {
 }
 
 /* ─────────────────────────── Add (multi) modal ──────────────────────────── */
-function AddModal({ onClose, onSaveAll }) {
+function AddModal({ onClose, onSaveAll, existing = [] }) {
   const blank = () => ({ id: uid(), title: "", coverUrl: "", readUrl: "", currentChapter: "", totalChapters: "", status: "reading" });
   const [entries, setEntries] = useState([blank()]);
   const [current, setCurrent] = useState(0);
@@ -527,6 +586,7 @@ function AddModal({ onClose, onSaveAll }) {
 
   const hasCurrent  = !!cur.title.trim();
   const totalQueued = entries.filter(e => e.title.trim()).length;
+  const dupe = hasCurrent && existing.find(e => (e.title || "").trim().toLowerCase() === cur.title.trim().toLowerCase());
 
   const addNext = () => {
     if (!hasCurrent) return;
@@ -572,9 +632,13 @@ function AddModal({ onClose, onSaveAll }) {
         <input className="inp" placeholder="e.g. Berserk" value={cur.title} autoFocus
           onChange={e => updateCur("title", e.target.value)}
           onKeyDown={e => { if (e.key === "Enter" && hasCurrent) addNext(); }} />
+        {dupe && <p className="form-err">Already on your list ({dupe.status}).</p>}
       </Field>
       <Field label="Cover image URL">
         <input className="inp" placeholder="https://…" value={cur.coverUrl} onChange={e => updateCur("coverUrl", e.target.value)} />
+        <CoverPicker title={cur.title} onPick={r => {
+          setEntries(prev => prev.map((e, i) => i === current ? { ...e, coverUrl: r.coverUrl, totalChapters: e.totalChapters || (r.chapters ? String(r.chapters) : "") } : e));
+        }} />
       </Field>
       <Field label="Read URL">
         <input className="inp" placeholder="Link to the reading site" value={cur.readUrl} onChange={e => updateCur("readUrl", e.target.value)} />
@@ -645,6 +709,7 @@ function EditModal({ initial, onClose, onSave }) {
       </Field>
       <Field label="Cover image URL">
         <input className="inp" placeholder="https://…" value={f.coverUrl || ""} onChange={e => field("coverUrl", e.target.value)} />
+        <CoverPicker title={f.title} onPick={r => setF(p => ({ ...p, coverUrl: r.coverUrl, totalChapters: p.totalChapters || (r.chapters ? String(r.chapters) : "") }))} />
       </Field>
       <Field label="Read URL">
         <input className="inp" placeholder="Link to the reading site" value={f.readUrl || ""} onChange={e => field("readUrl", e.target.value)} />
@@ -708,6 +773,26 @@ function SettingsSheet({ onClose, entries, setEntries, profileSlug, profileName,
     r.readAsText(file);
   };
 
+  const [filling, setFilling] = useState(false);
+  const fillCovers = async () => {
+    const missing = entries.filter(e => !e.coverUrl);
+    if (missing.length === 0) { showToast("Every title already has a cover"); return; }
+    setFilling(true);
+    const found = {};
+    for (const e of missing) {
+      try {
+        const [best] = await searchManga(e.title);
+        if (best?.coverUrl) found[e.id] = best;
+      } catch {}
+      await new Promise(r => setTimeout(r, 700)); // stay under the search rate limit
+    }
+    setEntries(prev => prev.map(e => found[e.id]
+      ? { ...e, coverUrl: found[e.id].coverUrl, totalChapters: e.totalChapters || found[e.id].chapters || null }
+      : e));
+    setFilling(false);
+    showToast(`Found covers for ${Object.keys(found).length} of ${missing.length} titles`);
+  };
+
   const copyLink = async () => {
     await copyText(profileLink);
     setCopied(true); setTimeout(() => setCopied(false), 2000);
@@ -733,6 +818,14 @@ function SettingsSheet({ onClose, entries, setEntries, profileSlug, profileName,
         <span>
           <span className="setrow-title">Switch profile</span>
           <span className="setrow-sub" style={{ display: "block" }}>Back to the cover page</span>
+        </span>
+      </button>
+
+      <button className="setrow" onClick={fillCovers} disabled={filling}>
+        <Search size={17} style={{ color: "var(--red)", flexShrink: 0 }} />
+        <span>
+          <span className="setrow-title">{filling ? "Finding covers…" : "Fill missing covers"}</span>
+          <span className="setrow-sub" style={{ display: "block" }}>Looks up a cover for every title that has none</span>
         </span>
       </button>
 
@@ -975,7 +1068,7 @@ function MangaApp({ profileSlug, profileName, onSwitchProfile, onDeleteProfile, 
 
       <button className="fab" onClick={() => setModal("add")} aria-label="Add titles"><Plus size={22} /></button>
 
-      {modal === "add" && <AddModal onClose={() => setModal(null)} onSaveAll={addMany} />}
+      {modal === "add" && <AddModal onClose={() => setModal(null)} onSaveAll={addMany} existing={entries} />}
       {modal && modal.edit && <EditModal initial={modal.edit} onClose={() => setModal(null)} onSave={editEntry} />}
       {settings && (
         <SettingsSheet
